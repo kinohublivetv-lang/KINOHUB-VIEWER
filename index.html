@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="bs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kino Hub Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@900&display=swap');
+        
+        body, html { 
+            margin: 0; padding: 0; width: 100%; height: 100%; 
+            background: #000; color: white; 
+            font-family: 'Outfit', sans-serif; 
+            overflow: hidden; 
+        }
+        
+        #video-container { 
+            width: 100vw; 
+            height: 100vh; 
+            position: relative; 
+            background: #000; 
+            overflow: hidden;
+        }
+
+        video { 
+            width: 100% !important; 
+            height: 100% !important; 
+            object-fit: contain; 
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+
+        .ui-layer { 
+            position: absolute; inset: 0; z-index: 100; 
+            display: flex; flex-direction: column; 
+            justify-content: space-between; padding: 20px; 
+            pointer-events: none; transition: opacity 0.3s; 
+        }
+
+        .interact { pointer-events: auto; }
+        .hidden { display: none !important; }
+        
+        .btn { 
+            background: #2563eb; padding: 12px 20px; 
+            border-radius: 12px; font-weight: 900; 
+            text-transform: uppercase; cursor: pointer; 
+            font-size: 11px; border: none; color: white;
+            transition: transform 0.1s active;
+        }
+        
+        .btn:active { transform: scale(0.95); }
+        .btn-exit { background: #dc2626; }
+
+        #sync-modal { 
+            position: fixed; inset: 0; background: rgba(0,0,0,0.9); 
+            z-index: 500; display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; 
+            backdrop-filter: blur(10px);
+        }
+        
+        #fmt-info {
+            position: absolute;
+            top: 80px;
+            right: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 5px 10px;
+            border-radius: 8px;
+            font-size: 10px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Početni ekran samo za gledaoca -->
+    <div id="setup" class="fixed inset-0 bg-zinc-950 z-[1000] flex items-center justify-center p-4">
+        <div class="text-center space-y-8 w-full max-w-xs">
+            <div class="space-y-2">
+                <h1 class="text-4xl font-black italic text-blue-600 uppercase">KINO HUB</h1>
+                <p class="text-[10px] tracking-[0.3em] text-white/30 uppercase">Viewer Edition</p>
+            </div>
+            
+            <input id="room-id" type="text" placeholder="KOD SOBE" 
+                class="w-full p-4 bg-zinc-900 border-2 border-zinc-800 rounded-2xl text-center font-black text-xl text-white outline-none focus:border-blue-600 uppercase transition-all">
+            
+            <button onclick="initViewer()" class="w-full btn py-5 text-sm tracking-widest">PRIDRUŽI SE</button>
+        </div>
+    </div>
+
+    <div id="video-container">
+        <video id="v" playsinline webkit-playsinline></video>
+        
+        <div id="fmt-info">FORMAT: ORIGINAL</div>
+
+        <!-- Kontrole tokom gledanja -->
+        <div id="ui" class="ui-layer opacity-0">
+            <div class="flex justify-between items-start interact">
+                <button onclick="location.reload()" class="btn btn-exit">IZLAZ</button>
+                <div class="flex gap-2">
+                    <button onclick="forceFormat()" class="btn">FORMAT</button>
+                    <button onclick="toggleFS()" class="btn">PUNI EKRAN</button>
+                </div>
+            </div>
+            
+            <div class="text-center mb-4">
+                <p class="text-[9px] uppercase tracking-[0.5em] text-white/20">Peer-to-Peer Connection Active</p>
+            </div>
+        </div>
+
+        <!-- Modal za potvrdu audija -->
+        <div id="sync-modal" class="hidden">
+            <div class="text-center space-y-6">
+                <div class="w-20 h-20 bg-blue-600 rounded-full flex items-center justify-center mx-auto shadow-2xl shadow-blue-500/20 animate-pulse">
+                    <svg class="w-10 h-10" fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v18l-6-6H2V9h4l6-6zm6.5 9c0-2.17-1.24-4.04-3.05-4.96v9.91c1.81-.92 3.05-2.79 3.05-4.95z"/></svg>
+                </div>
+                <h2 class="text-2xl font-black uppercase tracking-tighter">SIGNAL PRIMLJEN</h2>
+                <button class="btn px-12 py-5 text-lg shadow-xl" onclick="startKino()">POKRENI VIDEO</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let p, conn, room, currentFmt = 0;
+        const v = document.getElementById('v'), ui = document.getElementById('ui');
+        const fmtInfo = document.getElementById('fmt-info');
+
+        function initViewer() {
+            room = document.getElementById('room-id').value.trim().toLowerCase();
+            if(!room) return;
+            
+            document.getElementById('setup').classList.add('hidden');
+
+            // Generiši nasumičan ID gledaoca
+            const viewerId = `${room}-v${Math.floor(Math.random()*9999)}`;
+            
+            p = new Peer(viewerId, {
+                config: {'iceServers': [{ urls: 'stun:stun.l.google.com:19302' }]}
+            });
+
+            p.on('open', (id) => {
+                console.log('Moj ID:', id);
+                // Poveži se na hosta (koji je uvijek room-h)
+                p.connect(`${room}-h`);
+            });
+
+            p.on('call', call => {
+                call.answer();
+                call.on('stream', s => {
+                    v.srcObject = s;
+                    document.getElementById('sync-modal').classList.remove('hidden');
+                });
+            });
+
+            p.on('error', err => {
+                alert("Greška pri povezivanju. Provjeri kod sobe.");
+                location.reload();
+            });
+        }
+
+        function forceFormat() {
+            const fmts = ['contain', 'fill', 'cover'];
+            const names = ['ORIGINAL', 'RAZVUČENO', 'POPUNJENO'];
+            currentFmt = (currentFmt + 1) % fmts.length;
+            
+            v.style.objectFit = fmts[currentFmt];
+            
+            fmtInfo.innerText = "FORMAT: " + names[currentFmt];
+            fmtInfo.style.opacity = "1";
+            setTimeout(() => fmtInfo.style.opacity = "0", 2000);
+        }
+
+        function toggleFS() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(e => {});
+            } else {
+                if (document.exitFullscreen) document.exitFullscreen();
+            }
+        }
+
+        function startKino() {
+            document.getElementById('sync-modal').classList.add('hidden');
+            v.play().catch(() => { 
+                v.muted = true; 
+                v.play(); 
+            });
+            showUI();
+        }
+
+        function showUI() {
+            ui.style.opacity = "1";
+            ui.classList.remove('pointer-events-none');
+            clearTimeout(window.ut);
+            window.ut = setTimeout(() => { 
+                ui.style.opacity = "0"; 
+                ui.classList.add('pointer-events-none');
+            }, 3000);
+        }
+
+        // Event listeneri za UI
+        window.addEventListener('mousemove', showUI);
+        window.addEventListener('touchstart', showUI);
+    </script>
+</body>
+</html>
